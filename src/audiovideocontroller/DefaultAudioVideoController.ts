@@ -218,7 +218,10 @@ export default class DefaultAudioVideoController
     this.meetingSessionContext.logger = this._logger;
     this._eventController = eventController;
 
-    if (!this.configuration.enableSimulcastForUnifiedPlanChromiumBasedBrowsers) {
+    if (
+      configuration.vdiAdapter === undefined &&
+      !this.configuration.enableSimulcastForUnifiedPlanChromiumBasedBrowsers
+    ) {
       // We do not set default video codec for simulcast until simulcast support for VP9/AV1 is added
       const isContentShare = new DefaultModality(
         this.configuration.credentials.attendeeId
@@ -483,7 +486,10 @@ export default class DefaultAudioVideoController
 
     // Mostly serial section -- kept as promises to allow for finer-grained breakdown.
     const createSDP = new CreateSDPTask(context).once(attachMediaInput);
-    const setLocalDescription = new SetLocalDescriptionTask(context).once(createSDP);
+    const setLocalDescription = new SetLocalDescriptionTask(
+      context,
+      this.configuration.vdiAdapter
+    ).once(createSDP);
     const ice = new FinishGatheringICECandidatesTask(context).once(setLocalDescription);
     const subscribeAck = new SubscribeAndReceiveSubscribeAckTask(context).once(ice);
 
@@ -1437,7 +1443,7 @@ export default class DefaultAudioVideoController
           new SerialGroupTask(this.logger, 'UpdateSession', [
             new AttachMediaInputTask(this.meetingSessionContext),
             new CreateSDPTask(this.meetingSessionContext),
-            new SetLocalDescriptionTask(this.meetingSessionContext),
+            new SetLocalDescriptionTask(this.meetingSessionContext, this.configuration.vdiAdapter),
             new FinishGatheringICECandidatesTask(this.meetingSessionContext),
             new SubscribeAndReceiveSubscribeAckTask(this.meetingSessionContext),
             new SetRemoteDescriptionTask(this.meetingSessionContext),
@@ -1584,7 +1590,7 @@ export default class DefaultAudioVideoController
           new SerialGroupTask(this.logger, 'UpdateSession', [
             new AttachMediaInputTask(this.meetingSessionContext),
             new CreateSDPTask(this.meetingSessionContext),
-            new SetLocalDescriptionTask(this.meetingSessionContext),
+            new SetLocalDescriptionTask(this.meetingSessionContext, this.configuration.vdiAdapter),
             new FinishGatheringICECandidatesTask(this.meetingSessionContext),
             new SubscribeAndReceiveSubscribeAckTask(this.meetingSessionContext),
             new SetRemoteDescriptionTask(this.meetingSessionContext),

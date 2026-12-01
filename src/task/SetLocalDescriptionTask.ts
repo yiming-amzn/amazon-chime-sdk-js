@@ -5,6 +5,7 @@ import AudioVideoControllerState from '../audiovideocontroller/AudioVideoControl
 import DefaultBrowserBehavior from '../browserbehavior/DefaultBrowserBehavior';
 import SDP from '../sdp/SDP';
 import DefaultTransceiverController from '../transceivercontroller/DefaultTransceiverController';
+import VDIAdapter from '../vdi/VDIAdapter';
 import BaseTask from './BaseTask';
 
 /*
@@ -15,7 +16,10 @@ export default class SetLocalDescriptionTask extends BaseTask {
 
   private cancelPromise: undefined | ((error: Error) => void);
 
-  constructor(private context: AudioVideoControllerState) {
+  constructor(
+    private context: AudioVideoControllerState,
+    private vdiAdapter?: VDIAdapter
+  ) {
     super(context.logger);
   }
 
@@ -81,6 +85,13 @@ export default class SetLocalDescriptionTask extends BaseTask {
     // especially when there is limited motion on screen, if we do not set this slightly higher starting
     // bitrate.
     sdp = new SDP(sdp).withStartingVideoSendBitrate(1000).sdp;
+
+    if (this.vdiAdapter !== undefined && this.context.videoSendCodecPreferences === undefined) {
+      const endpointCodecs = new SDP(sdpOfferInit.sdp).prioritizedSendVideoCodecCapabilities();
+      if (endpointCodecs.length > 0) {
+        this.context.videoSendCodecPreferences = endpointCodecs;
+      }
+    }
 
     if (
       this.context.videoSendCodecPreferences !== undefined &&

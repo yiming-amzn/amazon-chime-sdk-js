@@ -5005,6 +5005,20 @@ describe('DefaultAudioVideoController', () => {
       ]);
     });
 
+    it('sets no default codec order with a VDI adapter', () => {
+      configuration.vdiAdapter = { name: 'Endpoint' };
+      audioVideoController = new DefaultAudioVideoController(
+        configuration,
+        new NoOpDebugLogger(),
+        webSocketAdapter,
+        new NoOpDeviceController(),
+        reconnectController
+      );
+
+      // @ts-ignore
+      expect(audioVideoController.videoSendCodecPreferences).to.be.undefined;
+    });
+
     it('defaults content share in Chrome to AV1 first', () => {
       domMockBehavior.browserName = 'chrome';
       domMockBuilder = new DOMMockBuilder(domMockBehavior);

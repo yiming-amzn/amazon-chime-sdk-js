@@ -201,6 +201,42 @@ describe('SetLocalDescriptionTask', () => {
       context.audioVideoController.configuration.enableSVC = true;
       await task.run();
     });
+
+    describe('with a VDI adapter', () => {
+      const endpointOffer = SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO_PREFERS_H264_CBP_THEN_VP8;
+
+      beforeEach(() => {
+        task = new SetLocalDescriptionTask(context, { name: 'Endpoint' });
+        context.sdpOfferInit = { type: 'offer', sdp: endpointOffer };
+        // DefaultAudioVideoController sets none for an adapter without preferences.
+        context.videoSendCodecPreferences = undefined;
+      });
+
+      it('sends the codecs the endpoint offers, in its order', async () => {
+        await task.run();
+        expect(context.videoSendCodecPreferences).to.deep.equal(
+          new SDP(endpointOffer).prioritizedSendVideoCodecCapabilities()
+        );
+        expect(
+          context.videoSendCodecPreferences[0].equals(
+            VideoCodecCapability.h264ConstrainedBaselineProfile()
+          )
+        ).to.be.true;
+      });
+
+      it('keeps the application preferences', async () => {
+        const preferences = [VideoCodecCapability.vp8()];
+        context.videoSendCodecPreferences = preferences;
+        await task.run();
+        expect(context.videoSendCodecPreferences).to.equal(preferences);
+      });
+
+      it('sets no preferences when the endpoint offers no camera codecs', async () => {
+        context.sdpOfferInit = sdpOffer;
+        await task.run();
+        expect(context.videoSendCodecPreferences).to.be.undefined;
+      });
+    });
   });
 
   describe('cancel', () => {
