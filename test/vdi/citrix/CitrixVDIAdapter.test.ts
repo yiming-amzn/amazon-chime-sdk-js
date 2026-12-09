@@ -288,11 +288,24 @@ describe('CitrixVDIAdapter', () => {
   describe('connect', () => {
     let bootstrap: CitrixBootstrap;
     let addEventListener: sinon.SinonStub;
+    let isEndpointConnected: boolean;
 
     beforeEach(() => {
       addEventListener = sinon.stub();
       window.addEventListener = addEventListener;
+      // Like the UCSDK: isFeatureOn answers false while the endpoint is disconnected.
+      isEndpointConnected = false;
+      (ucsdk.isFeatureOn as sinon.SinonStub).callsFake(() => isEndpointConnected);
     });
+
+    function emitVMEvent(callback: (event: CitrixVMEvent) => void, event: CitrixVMEvent): void {
+      if (event.event === 'vdiClientConnected') {
+        isEndpointConnected = true;
+      } else if (event.event === 'vdiClientDisconnected') {
+        isEndpointConnected = false;
+      }
+      callback(event);
+    }
 
     afterEach(() => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -311,7 +324,7 @@ describe('CitrixVDIAdapter', () => {
     function emitOnRegister(...events: CitrixVMEvent[]): void {
       (ucsdk.setVMEventCallback as sinon.SinonStub).callsFake(
         (callback: (event: CitrixVMEvent) => void) => {
-          setTimeout(() => events.forEach(event => callback(event)), 0);
+          setTimeout(() => events.forEach(event => emitVMEvent(callback, event)), 0);
         }
       );
     }
@@ -378,8 +391,11 @@ describe('CitrixVDIAdapter', () => {
         (registered: (event: CitrixVMEvent) => void) => {
           callback = registered;
           setTimeout(() => {
-            callback({ event: 'vdiStreamConstraintsChanged', maxOutgoingResolution: 720 });
-            callback({ event: 'vdiClientConnected' });
+            emitVMEvent(callback, {
+              event: 'vdiStreamConstraintsChanged',
+              maxOutgoingResolution: 720,
+            });
+            emitVMEvent(callback, { event: 'vdiClientConnected' });
           }, 0);
         }
       );
@@ -411,7 +427,7 @@ describe('CitrixVDIAdapter', () => {
       await expect(
         CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })
       ).to.be.rejectedWith('does not support WebRTC redirection');
-      expect((ucsdk.isFeatureOn as sinon.SinonStub).calledOnceWith('webrtc1.0')).to.be.true;
+      expect((ucsdk.isFeatureOn as sinon.SinonStub).calledWith('smart_sync')).to.be.false;
     });
 
     it('rejects when the endpoint has no Smart Sync', async () => {
@@ -487,6 +503,86 @@ describe('CitrixVDIAdapter', () => {
       } finally {
         clock.restore();
       }
+    });
+
+    // Like the UCSDK: a callback set while the endpoint is connected gets vdiClientConnected at once.
+    function startWithEndpointConnected(): void {
+      isEndpointConnected = true;
+      (ucsdk.setVMEventCallback as sinon.SinonStub).callsFake(
+        (callback: (event: CitrixVMEvent) => void) =>
+          emitVMEvent(callback, { event: 'vdiClientConnected' })
+      );
+    }
+
+    it('resolves on the vdiClientConnected the UCSDK sends again when the endpoint is already connected', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'), true);
+      startWithEndpointConnected();
+      const adapter = await CitrixVDIAdapter.connect({
+        ucsdk,
+        bootstrap,
+        vendor: 'Vendor',
+        timeoutMs: 20,
+      });
+      expect(adapter.windowHandle).to.equal('0x2a');
+      expect(addEventListener.calledOnceWith('pagehide')).to.be.true;
+    });
+
+    it('rejects when the endpoint is already connected without Smart Sync', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'), true);
+      startWithEndpointConnected();
+      (ucsdk.isFeatureOn as sinon.SinonStub).withArgs('smart_sync').returns(false);
+      await expect(
+        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 1000 })
+      ).to.be.rejectedWith('does not support Smart Sync');
+    });
+
+    it('waits for vdiClientConnected even when the endpoint is already connected', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'), true);
+      isEndpointConnected = true;
+      await expect(
+        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 20 })
+      ).to.be.rejectedWith('timed out waiting for the endpoint connection');
+    });
+
+    describe('with addVMCallback', () => {
+      let addedVMCallbacks: ((event: CitrixVMEvent) => void)[];
+
+      beforeEach(() => {
+        addedVMCallbacks = [];
+        ucsdk.addVMCallback = sinon
+          .stub()
+          .callsFake((callback: (event: CitrixVMEvent) => void) => addedVMCallbacks.push(callback));
+        ucsdk.removeVMCallback = sinon
+          .stub()
+          .callsFake((callback: (event: CitrixVMEvent) => void) =>
+            addedVMCallbacks.splice(addedVMCallbacks.indexOf(callback), 1)
+          );
+      });
+
+      it('adds its callback instead of replacing the VM event callback, and keeps it', async () => {
+        bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+        const adapterPromise = CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(addedVMCallbacks).to.have.length(1);
+        emitVMEvent(addedVMCallbacks[0], { event: 'vdiClientConnected' });
+        const adapter = await adapterPromise;
+        expect((ucsdk.setVMEventCallback as sinon.SinonStub).called).to.be.false;
+
+        emitVMEvent(addedVMCallbacks[0], {
+          event: 'vdiStreamConstraintsChanged',
+          maxOutgoingResolution: 360,
+        });
+        expect(adapter.streamConstraints.maxOutgoingResolution).to.equal(360);
+        expect((ucsdk.removeVMCallback as sinon.SinonStub).called).to.be.false;
+      });
+
+      it('removes its callback when the endpoint does not connect', async () => {
+        bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+        await expect(
+          CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 5 })
+        ).to.be.rejectedWith('timed out waiting for the endpoint connection');
+        expect(addedVMCallbacks).to.have.length(0);
+      });
     });
 
     it('rejects when the endpoint does not connect in time', async () => {

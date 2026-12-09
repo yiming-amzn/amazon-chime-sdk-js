@@ -13,6 +13,15 @@ export default interface CitrixUCSDK {
   deinitUCSDK(): void;
   onWindowClose(windowHandle: string): void;
   setVMEventCallback(callback: (event: CitrixVMEvent) => void): void;
+  /**
+   * Adds a VM event callback alongside the others, so several components can share the UCSDK.
+   * The UCSDK has only `setVMEventCallback`, which holds a single callback; an application that
+   * shares it adds these. Like `setVMEventCallback`, `addVMCallback` sends `vdiClientConnected` to
+   * the new callback at once when the endpoint is already connected. When present,
+   * `CitrixVDIAdapter.connect` uses them.
+   */
+  addVMCallback?(callback: (event: CitrixVMEvent) => void): void;
+  removeVMCallback?(callback: (event: CitrixVMEvent) => void): void;
   isFeatureOn(feature: string): boolean;
   CitrixPeerConnection: new (configuration: RTCConfiguration) => CitrixPeerConnection;
   getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
