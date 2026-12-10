@@ -12,5 +12,11 @@ export default interface CitrixVDIAdapterOptions {
   ucsdk: CitrixUCSDK;
   /** Hex window handle of the top-level window, from the Citrix Bootstrap. */
   windowHandle: string;
+  /**
+   * Where the page's viewport starts in the window, in CSS pixels, for a page the UCSDK cannot
+   * measure itself, such as an iframe from another origin. Without it, the UCSDK adds the title
+   * bar of the top-level window it can reach.
+   */
+  clientAreaOffset?: { x: number; y: number };
   logger?: Logger;
 }

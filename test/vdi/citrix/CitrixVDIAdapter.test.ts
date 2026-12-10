@@ -173,6 +173,57 @@ describe('CitrixVDIAdapter', () => {
         expect(setOffset.calledBefore(ucsdk.mapVideoElement as sinon.SinonSpy)).to.be.true;
       });
 
+      it('uses the client area offset it was given, without the UCSDK title bar', () => {
+        adapter = new CitrixVDIAdapter({
+          ucsdk,
+          windowHandle: '0x1f',
+          clientAreaOffset: { x: 18, y: 260 },
+        });
+        adapter.bindVideoElement(element);
+        const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
+        expect(setOffset.calledOnceWith(18, 260, '0x1f', false)).to.be.true;
+        expect(setOffset.calledBefore(ucsdk.mapVideoElement as sinon.SinonSpy)).to.be.true;
+      });
+
+      it('applies a new client area offset to bound video and places it again', () => {
+        const view = { dispatchEvent: sinon.spy() };
+        const video = {
+          ownerDocument: { addEventListener: sinon.spy(), defaultView: view },
+        } as unknown as HTMLVideoElement;
+        adapter.bindVideoElement(video);
+        adapter.setClientAreaOffset(5, 90);
+        const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
+        expect(setOffset.lastCall.args).to.deep.equal([5, 90, '0x1f', false]);
+        expect(view.dispatchEvent.calledOnce).to.be.true;
+        expect(view.dispatchEvent.firstCall.args[0].type).to.equal('scroll');
+      });
+
+      it('applies a new client area offset to video outside a document', () => {
+        adapter.bindVideoElement({ ownerDocument: null } as unknown as HTMLVideoElement);
+        adapter.setClientAreaOffset(5, 90);
+        expect((ucsdk.setClientAreaOffset as sinon.SinonSpy).lastCall.args).to.deep.equal([
+          5,
+          90,
+          '0x1f',
+          false,
+        ]);
+      });
+
+      it('keeps a new client area offset for the next bound video', () => {
+        adapter.setClientAreaOffset(5, 90);
+        const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
+        expect(setOffset.called).to.be.false;
+        adapter.bindVideoElement(element);
+        expect(setOffset.calledOnceWith(5, 90, '0x1f', false)).to.be.true;
+      });
+
+      it('does not apply a new client area offset once video is unbound', () => {
+        adapter.bindVideoElement(element);
+        adapter.unbindVideoElement(element);
+        adapter.setClientAreaOffset(5, 90);
+        expect((ucsdk.setClientAreaOffset as sinon.SinonSpy).calledOnce).to.be.true;
+      });
+
       it('disposes an element with the window handle', () => {
         adapter.bindVideoElement(element);
         adapter.unbindVideoElement(element);
@@ -437,6 +488,33 @@ describe('CitrixVDIAdapter', () => {
       await expect(
         CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })
       ).to.be.rejectedWith('does not support Smart Sync');
+    });
+
+    it('uses the window handle and client area offset it is given instead of the Bootstrap', async () => {
+      emitOnRegister({ event: 'vdiClientConnected' });
+      const adapter = await CitrixVDIAdapter.connect({
+        ucsdk,
+        windowHandle: '0x77',
+        clientAreaOffset: { x: 18, y: 260 },
+        vendor: 'Vendor',
+      });
+      expect(adapter.windowHandle).to.equal('0x77');
+      adapter.bindVideoElement(document.createElement('video'));
+      expect((ucsdk.setClientAreaOffset as sinon.SinonSpy).calledOnceWith(18, 260, '0x77', false))
+        .to.be.true;
+    });
+
+    it('rejects without a Bootstrap or a window handle', async () => {
+      await expect(CitrixVDIAdapter.connect({ ucsdk, vendor: 'Vendor' })).to.be.rejectedWith(
+        'give a bootstrap or a windowHandle'
+      );
+      expect((ucsdk.initUCSDK as sinon.SinonStub).called).to.be.false;
+    });
+
+    it('rejects an empty window handle', async () => {
+      await expect(
+        CitrixVDIAdapter.connect({ ucsdk, windowHandle: '', vendor: 'Vendor' })
+      ).to.be.rejectedWith('no window handle');
     });
 
     it('rejects when the Bootstrap returns no window handle', async () => {
