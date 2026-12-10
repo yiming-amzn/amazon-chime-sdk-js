@@ -591,5 +591,87 @@ describe('CitrixVDIAdapter', () => {
         CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 5 })
       ).to.be.rejectedWith('timed out waiting for the endpoint connection');
     });
+
+    it('tells its observers when the endpoint disconnects after it connected', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      let vmEventCallback: (event: CitrixVMEvent) => void;
+      (ucsdk.setVMEventCallback as sinon.SinonStub).callsFake(
+        (registered: (event: CitrixVMEvent) => void) => {
+          vmEventCallback = registered;
+          setTimeout(() => emitVMEvent(registered, { event: 'vdiClientConnected' }), 0);
+        }
+      );
+      const adapter = await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      const keptObserver = { endpointDidDisconnect: sinon.stub() };
+      const removedObserver = { endpointDidDisconnect: sinon.stub() };
+      adapter.addObserver(keptObserver);
+      adapter.addObserver(removedObserver);
+      adapter.addObserver({});
+      adapter.removeObserver(removedObserver);
+      emitVMEvent(vmEventCallback, {
+        event: 'vdiClientDisconnected',
+        reason: 7,
+        msg: 'channel closed',
+      });
+      expect(keptObserver.endpointDidDisconnect.calledOnce).to.be.true;
+      expect(removedObserver.endpointDidDisconnect.called).to.be.false;
+    });
+  });
+
+  describe('background effects', () => {
+    let adapter: CitrixVDIAdapter;
+    let backgroundEffectStubs: {
+      blurVideoBackground: sinon.SinonStub;
+      replaceVideoBackgroundWithColor: sinon.SinonStub;
+      disableVideoBackgroundEffect: sinon.SinonStub;
+    };
+
+    beforeEach(() => {
+      backgroundEffectStubs = {
+        blurVideoBackground: sinon.stub().resolves(),
+        replaceVideoBackgroundWithColor: sinon.stub().resolves(),
+        disableVideoBackgroundEffect: sinon.stub().resolves(),
+      };
+      Object.assign(ucsdk, backgroundEffectStubs);
+      adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+    });
+
+    it('are supported when the UCSDK has them and the endpoint turns them on', () => {
+      expect(adapter.supportsBackgroundEffects).to.be.true;
+      expect((ucsdk.isFeatureOn as sinon.SinonStub).calledWith('backgroundeffects')).to.be.true;
+    });
+
+    it('are not supported when the endpoint turns them off', async () => {
+      (ucsdk.isFeatureOn as sinon.SinonStub).returns(false);
+      expect(adapter.supportsBackgroundEffects).to.be.false;
+      await expect(adapter.setBackgroundEffect(null)).to.be.rejectedWith(
+        'the endpoint has no background effects'
+      );
+      expect(backgroundEffectStubs.disableVideoBackgroundEffect.called).to.be.false;
+    });
+
+    it('are not supported by a UCSDK without them', () => {
+      delete ucsdk.blurVideoBackground;
+      expect(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }).supportsBackgroundEffects).to.be
+        .false;
+    });
+
+    it('blurs, replaces with a color, and turns effects off on the endpoint', async () => {
+      await adapter.setBackgroundEffect({ type: 'blur' });
+      await adapter.setBackgroundEffect({ type: 'colorReplacement', color: '#6E0FC3' });
+      await adapter.setBackgroundEffect(null);
+      expect(backgroundEffectStubs.blurVideoBackground.calledOnce).to.be.true;
+      expect(backgroundEffectStubs.replaceVideoBackgroundWithColor.calledOnceWith('#6E0FC3')).to.be
+        .true;
+      expect(backgroundEffectStubs.disableVideoBackgroundEffect.calledOnce).to.be.true;
+      expect(backgroundEffectStubs.blurVideoBackground.calledOn(ucsdk)).to.be.true;
+    });
+
+    it('rejects when the endpoint rejects the effect', async () => {
+      backgroundEffectStubs.blurVideoBackground.rejects(new Error('UCSDK is disconnected'));
+      await expect(adapter.setBackgroundEffect({ type: 'blur' })).to.be.rejectedWith(
+        'UCSDK is disconnected'
+      );
+    });
   });
 });

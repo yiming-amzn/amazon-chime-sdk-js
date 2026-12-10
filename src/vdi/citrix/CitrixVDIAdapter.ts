@@ -3,11 +3,13 @@
 
 import Logger from '../../logger/Logger';
 import VDIAdapter from '../VDIAdapter';
+import CitrixBackgroundEffect from './CitrixBackgroundEffect';
 import CitrixMediaDevices from './CitrixMediaDevices';
 import CitrixRTCPeerConnection from './CitrixRTCPeerConnection';
 import CitrixStreamConstraints from './CitrixStreamConstraints';
 import CitrixUCSDK from './CitrixUCSDK';
 import CitrixVDIAdapterConnectOptions from './CitrixVDIAdapterConnectOptions';
+import CitrixVDIAdapterObserver from './CitrixVDIAdapterObserver';
 import CitrixVDIAdapterOptions from './CitrixVDIAdapterOptions';
 import CitrixVMEvent from './CitrixVMEvent';
 
@@ -25,6 +27,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   readonly mediaDevices: CitrixMediaDevices;
   private constraints: CitrixStreamConstraints | null = null;
   private readonly stopScrollForwarding = new Map<HTMLVideoElement, () => void>();
+  private readonly observers = new Set<CitrixVDIAdapterObserver>();
 
   constructor(options: CitrixVDIAdapterOptions) {
     this.ucsdk = options.ucsdk;
@@ -141,6 +144,72 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     return 'default';
   }
 
+  addObserver(observer: CitrixVDIAdapterObserver): void {
+    this.observers.add(observer);
+  }
+
+  removeObserver(observer: CitrixVDIAdapterObserver): void {
+    this.observers.delete(observer);
+  }
+
+  private notifyObserversOfEndpointDisconnect(): void {
+    for (const observer of this.observers) {
+      observer.endpointDidDisconnect?.();
+    }
+  }
+
+  /**
+   * True when the UCSDK has the background effect calls of UCSDK 5.1 and the endpoint turns on
+   * its `backgroundeffects` feature.
+   */
+  get supportsBackgroundEffects(): boolean {
+    return this.backgroundEffectCalls() !== null;
+  }
+
+  /**
+   * Applies a background effect on the endpoint camera; null turns effects off. Rejects when
+   * `supportsBackgroundEffects` is false.
+   */
+  async setBackgroundEffect(effect: CitrixBackgroundEffect | null): Promise<void> {
+    const backgroundEffectCalls = this.backgroundEffectCalls();
+    if (backgroundEffectCalls === null) {
+      throw new Error('CitrixVDIAdapter: the endpoint has no background effects');
+    }
+    if (effect === null) {
+      await backgroundEffectCalls.disableVideoBackgroundEffect();
+    } else if (effect.type === 'blur') {
+      await backgroundEffectCalls.blurVideoBackground();
+    } else {
+      await backgroundEffectCalls.replaceVideoBackgroundWithColor(effect.color);
+    }
+  }
+
+  private backgroundEffectCalls(): Required<
+    Pick<
+      CitrixUCSDK,
+      'blurVideoBackground' | 'replaceVideoBackgroundWithColor' | 'disableVideoBackgroundEffect'
+    >
+  > | null {
+    const ucsdk = this.ucsdk;
+    const blurVideoBackground = ucsdk.blurVideoBackground;
+    const replaceVideoBackgroundWithColor = ucsdk.replaceVideoBackgroundWithColor;
+    const disableVideoBackgroundEffect = ucsdk.disableVideoBackgroundEffect;
+    if (
+      blurVideoBackground === undefined ||
+      replaceVideoBackgroundWithColor === undefined ||
+      disableVideoBackgroundEffect === undefined ||
+      !ucsdk.isFeatureOn('backgroundeffects')
+    ) {
+      return null;
+    }
+    return {
+      blurVideoBackground: () => blurVideoBackground.call(ucsdk),
+      replaceVideoBackgroundWithColor: (color: string) =>
+        replaceVideoBackgroundWithColor.call(ucsdk, color),
+      disableVideoBackgroundEffect: () => disableVideoBackgroundEffect.call(ucsdk),
+    };
+  }
+
   /**
    * Initializes the Bootstrap and the UCSDK, waits for the endpoint to connect, and returns
    * an adapter for it. Rejects if the window handle or the endpoint connection does not
@@ -164,7 +233,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     if (!windowHandle) {
       throw new Error('CitrixVDIAdapter: the Bootstrap returned no window handle');
     }
-    // TODO: handle VDI disconnection and reconnection in a follow-up PR.
+    // TODO: keep a call's video across an endpoint disconnect and reconnect.
     const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle, logger });
     // Assigned in the Promise executor below, which runs before the UCSDK can send an event.
     let onEndpointConnected: () => void;
@@ -177,6 +246,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
         logger?.warn(
           `CitrixVDIAdapter: endpoint disconnected, reason ${event.reason}, ${event.msg}`
         );
+        adapter.notifyObserversOfEndpointDisconnect();
         return;
       }
       if (event.event !== 'vdiClientConnected') {
